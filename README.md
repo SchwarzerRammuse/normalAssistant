@@ -21,9 +21,9 @@
 - [x] 后端骨架、注册/登录/鉴权、管理端用户管理
 - [x] 文档解析（md / txt / docx）、结构感知切片、文档版本管理接口
 - [x] 向量化入库（bge-m3 + Qdrant）、dense/关键词混合召回、RRF、rerank 与版本联动
-- [ ] 会话、流式回答与引用
+- [x] 问答、会话、SSE 流式回答、引用快照、短期记忆、token 用量/配额与会话级 debug
 - [ ] chat / manage 前端
-- [ ] 评测与 debug 链路
+- [ ] 评测（hit/recall/mrr）与调优
 
 ## 文档解析与切片
 
@@ -49,9 +49,9 @@
 - 向量化流程：切片按批（`normalassistant.indexing.batch-size=32`）写入 Qdrant，point id 由 `chunk.id` 生成确定性 UUID（`ChunkPointIds`）；成功一批后回填 `document_chunk.qdrant_point_id` 并置 `embedding_status='indexed'`；失败批次置 `failed`，重试覆盖同一个 point，幂等。
 - Qdrant payload：`text`、`chunk_id`、`document_id`、`version_id`、`chunk_index`、`token_count`、`visibility`、`owner_user_id`、`heading_path`、`source_type`（数值字段用 Integer，避免 Long 被写成字符串导致过滤失效）。
 - 检索链路：
-  1. **dense 召回**：`DenseChunkRetriever` 从文档表取当前 active version 列表，过滤 `version_id IN activeVersions`；normal 用户追加 `visibility == "PUBLIC" OR owner_user_id == 当前用户`。
-  2. **关键词召回**：`KeywordChunkRetriever` 用 MySQL `MATCH ... AGAINST`（ngram）召回，同样限定 `document.active_version_id = chunk.version_id` 和文档可见性。
-  3. **RRF 融合**：`score = Σ 1/(rrfK + rank)`，按 `chunkId` 去重，取前 `rerank.candidate-top-k` 条。
+  1. **dense 召回**：`DenseChunkRetriever` 从文档表取当前 active version 列表，过滤 `version_id IN activeVersions`；normal 用户追加 `visibility == "PUBLIC" OR owner_user_id == 当前用户`；top-k 默认取 `retrieval.top-k`（10）。
+  2. **关键词召回**：`KeywordChunkRetriever` 用 MySQL `MATCH ... AGAINST`（ngram）召回，同样限定 `document.active_version_id = chunk.version_id` 和文档可见性，默认 `keyword-top-k=30`。
+  3. **RRF 融合**：`score = Σ 1/(rrfK + rank)`，按 `chunkId` 去重，取前 `rerank.candidate-top-k` 条，`rrf-k=60`。
   4. **rerank**：调用硅基流动 `BAAI/bge-reranker-v2-m3`，低于 `normalassistant.rerank.min-score`（默认 0.2）丢弃，最多保留 `top-n`（默认 5）条。
 - 管理端向量与检索接口（仅 admin）：
   - `GET /api/manage/vector/versions/{versionId}/chunks?status=&keyword=&page=&size=`
@@ -61,6 +61,41 @@
   - `GET/PUT /api/manage/vector/settings`（HNSW `m`、`ef_construct`、`ef_search`；`ef_search` 持久化到 `runtime_config`，Spring AI QdrantVectorStore 暂未暴露查询级 `hnsw_ef` 参数）
   - `GET /api/manage/retrieval/search?query=...`（执行完整混合检索 + rerank 并返回中间链路 `trace`）
 - 配置参数在 `application.yml` 的 `normalassistant.retrieval` / `normalassistant.rerank` / `normalassistant.indexing`；`LLM_API_KEY`、`EMBEDDING_API_KEY`、可选 `RERANK_API_KEY` 来自本地 `.env`。
+
+## 问答、会话与流式输出
+
+- **上下文组装**：`PromptContextBuilder` 按 rerank 顺序去重（同 `chunkId` 或同正文只保留一次）、跳过空白切片，按 `context.max_tokens` / `context.max_chunks` 预算组装带编号的上下文；引用编号从 `[1]` 连续递增，只给最终进入上下文的切片编号。
+- **引用快照**：每条助手消息落库时保存当时的 `index / chunkId / documentId / versionId / documentTitle / versionNo / chunkIndex / headingPath / blockStart / blockEnd / text / retrievalScore / rerankScore`，后续文档版本更新或删除不影响历史展示。
+- **生成与无命中兜底**：`ChatGenerationService` 将 system prompt（只依据参考资料、用 `[编号]` 标注引用、资料不足明确说明）+ 最近对话 + 参考资料 + 问题交给 DeepSeek（`deepseek-chat`）；没有可用上下文时直接返回兜底文案，不调用大模型，token 用量记 0。
+- **短期记忆**：仅取当前问题落库之前的最近 `memory.max_turns` 轮（每轮 user + assistant，默认 6 轮），按 `memory.max_tokens=1200` 裁剪；历史回答中的 `[1]` 等引用标记会先剥离，避免和本轮参考资料编号混淆。记忆不落额外表，直接从 `chat_message` 读取最近消息。
+- **同步与 SSE 流式**：`POST /api/conversations/{id}/messages` 同步返回 `ChatExchange`；`POST /api/conversations/{id}/messages/stream` 返回 `text/event-stream`，`delta` 事件推送文本增量，`done` 事件推送落库后的完整 `ChatExchange`（含消息 ID、引用、用量、可选 debugTrace）。
+- **token 用量与配额**：助手消息记录 `prompt_tokens / completion_tokens / total_tokens / model / latency_ms`；模型响应未返回 usage 时用 jtokkit 本地估算并记录 WARN。请求前按 `quota.user_max_tokens` 和 `quota.conversation_max_tokens` 检查累计用量（0 表示不限制），超限返回 429 `TOKEN_QUOTA_EXCEEDED`，不会写入新消息。
+- **会话归属**：普通用户只能访问自己的会话，不存在或不属于当前用户统一 404；管理员可通过管理端查看全部用户会话、消息与 debug 链路。
+- **脱敏**：知识问答场景普通用户保留回答中的 `[1]/[2]` 标记和 `citations` 引用列表，只剥离 `debugTrace`；管理员原样返回。
+- **会话级 debug**：`conversation.debug_enabled` 仅管理员可切换；只有“管理员请求 + 会话开启 debug”时才采集并落库 `debug_trace`，包含请求与生效参数、权限范围、dense/keyword 候选、RRF 融合、rerank 候选与过滤原因、最终上下文、system/user prompt、历史数量与生成用量/耗时；普通用户请求即使会话开着 debug 也不采集、不返回。
+- **chat 端接口**（均需登录，仅操作自己的会话）：
+  - `POST /api/conversations`（可选 `title`，空标题首轮提问后自动截断生成）
+  - `GET /api/conversations`、`GET /api/conversations/{id}`、`PATCH /api/conversations/{id}`、`DELETE /api/conversations/{id}`
+  - `PUT /api/conversations/{id}/debug`（仅 admin，body `{"enabled":true}`）
+  - `GET /api/conversations/{id}/messages`
+  - `POST /api/conversations/{id}/messages`、`POST /api/conversations/{id}/messages/stream`
+- **管理端会话接口**（仅 admin）：
+  - `GET /api/manage/conversations?userId=`、`GET /api/manage/conversations/{id}/messages`
+  - `PUT /api/manage/conversations/{id}/debug`（可切换任意用户会话的 debug）
+
+## 运行参数（global / local）
+
+- 参数优先顺序：`application.yml` 默认值 → `runtime_config` 的 `global`（scope_id=0）→ `conversation` 覆盖（scope_id=会话 ID，local 优先）。
+- 已知参数共 11 个，全部经过类型/范围校验，`rerank.top_n` 不能大于 `rerank.candidate_top_k`：
+  - 检索：`retrieval.top_k`（dense 召回数，1–200）、`retrieval.similarity_threshold`（0–1）、`retrieval.keyword_top_k`（1–200）、`retrieval.rrf_k`（1–1000）
+  - 精排：`rerank.candidate_top_k`（1–200）、`rerank.top_n`（1–100）、`rerank.min_score`（0–1）
+  - 上下文：`context.max_tokens`（1–20000）、`context.max_chunks`（1–20）
+  - 配额：`quota.user_max_tokens`、`quota.conversation_max_tokens`（大于等于 0，0 表示不限制）
+- 管理端接口（仅 admin）：
+  - `GET /api/manage/configs`：参数定义（含默认值、范围、说明）+ global 覆盖 + 所有 conversation 覆盖
+  - `PUT /api/manage/configs/global`、`DELETE /api/manage/configs/global?key=`（body/values 为 `{"values":{"key":"value"}}`）
+  - `PUT /api/manage/configs/conversations/{conversationId}`、`DELETE /api/manage/configs/conversations/{conversationId}?key=`
+- 读取参数时若数据库值被手工改坏，会记录 WARN 并回退默认值。
 
 ## 目录规划
 

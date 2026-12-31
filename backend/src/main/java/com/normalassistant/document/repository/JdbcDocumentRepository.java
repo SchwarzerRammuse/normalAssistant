@@ -243,6 +243,15 @@ public class JdbcDocumentRepository implements DocumentRepository {
     }
 
     @Override
+    public Optional<DocumentChunkRecord> findChunk(long chunkId) {
+        List<DocumentChunkRecord> rows = jdbcTemplate.query(
+                "SELECT " + CHUNK_COLUMNS + " FROM document_chunk WHERE id = ?",
+                (rs, rowNum) -> mapChunk(rs),
+                chunkId);
+        return rows.stream().findFirst();
+    }
+
+    @Override
     public List<DocumentChunkRecord> listChunks(long versionId, String keyword, int offset, int limit) {
         if (keyword == null || keyword.isBlank()) {
             return jdbcTemplate.query(

@@ -179,6 +179,14 @@ visibility == "PUBLIC" OR owner_user_id == <currentUserId>
 
 引用快照不依赖源文档版本后续是否被删除/更新，历史回答仍能展示当时的出处。
 
+阶段 4 落库约定：
+
+- `citations` JSON 数组元素字段：`index`、`chunkId`、`documentId`、`versionId`、`documentTitle`、`versionNo`、`chunkIndex`、`headingPath`、`blockStart`、`blockEnd`、`text`、`retrievalScore`、`rerankScore`。
+- `user` 消息的 `citations` 为 NULL，token 列写 0；`assistant` 消息必写 `citations`（无引用时为空数组 `[]`）与 `model / latency_ms`。
+- 响应中的 `usage` 由 `prompt_tokens / completion_tokens / total_tokens` 组装；配额求和直接 `SUM(total_tokens)`（用户维度 JOIN `conversation`）。
+- 短期记忆不新增表：请求前从 `chat_message` 查最近 `memory.max_turns * 2` 条消息，按 token 预算裁剪后拼进 prompt。
+- `debug_trace` 仅在“管理员请求 + 会话 `debug_enabled=1`”时写入，结构包含 `request / retrieval / prompt / generation` 四段；普通用户请求永不采集，接口响应永不返回。
+
 ### 2.8 `runtime_config`
 
 沿用 ChatQy 结构：
@@ -194,6 +202,22 @@ visibility == "PUBLIC" OR owner_user_id == <currentUserId>
 | `updated_at` | DATETIME | 更新时间 |
 
 `UNIQUE KEY uk_runtime_config_scope_key (scope, scope_id, config_key)`。
+
+阶段 4 实际启用的 `config_key`（括号内为默认值，范围校验在 `RuntimeConfigService` 中统一完成）：
+
+- `retrieval.top_k`（10，1–200）：dense 向量召回候选数
+- `retrieval.similarity_threshold`（0.0，0–1）
+- `retrieval.keyword_top_k`（30，1–200）：MySQL 全文关键词召回候选数
+- `retrieval.rrf_k`（60，1–1000）：RRF 常数 k
+- `rerank.candidate_top_k`（30，1–200）：RRF 融合后进入 rerank 的候选上限
+- `rerank.top_n`（5，1–100；不能大于 `rerank.candidate_top_k`）
+- `rerank.min_score`（0.2，0–1）：rerank 最低相关度阈值，0 表示关闭
+- `context.max_tokens`（2000，1–20000）
+- `context.max_chunks`（5，1–20）
+- `quota.user_max_tokens`（0，不限制）
+- `quota.conversation_max_tokens`（0，不限制）
+
+`scope='global', scope_id=0` 覆盖 `application.yml` 默认值；`scope='conversation', scope_id=<conversationId>` 优先于 global。读取时遇到损坏值回退默认值并记录 WARN；`index` 类型仍用于阶段 3 的 HNSW `m / ef_construct / ef_search`。
 
 ### 2.9 评测表（沿用 ChatQy 思路）
 

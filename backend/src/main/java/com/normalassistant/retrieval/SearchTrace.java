@@ -11,8 +11,10 @@ public record SearchTrace(
         List<FusedCandidate> fusedCandidates,
         List<RerankCandidate> rerankCandidates,
         List<RerankedChunk> finalCandidates,
+        int denseTopK,
         int keywordTopK,
         int rrfK,
+        int candidateTopK,
         long elapsedMs,
         String skipReason) {
 

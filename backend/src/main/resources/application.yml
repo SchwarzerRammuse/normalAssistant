@@ -82,3 +82,13 @@ normalassistant:
     min-score: 0.2
     connect-timeout-ms: 5000
     read-timeout-ms: 30000
+  context:
+    # 送入大模型的上下文预算
+    max-tokens: 2000
+    max-chunks: 5
+  memory:
+    # 短期记忆：最多带入最近 N 轮（每轮 user + assistant 两条）和 token 预算
+    max-turns: 6
+    max-tokens: 1200
+  web:
+    sse-timeout-ms: 180000

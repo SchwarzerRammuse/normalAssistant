@@ -23,6 +23,13 @@ public class JdbcRuntimeConfigRepository implements RuntimeConfigRepository {
     }
 
     @Override
+    public List<RuntimeConfigEntry> findAll() {
+        return jdbcTemplate.query(
+                "SELECT " + COLUMNS + " FROM runtime_config ORDER BY scope, scope_id, config_key",
+                (rs, rowNum) -> mapRow(rs));
+    }
+
+    @Override
     public List<RuntimeConfigEntry> findByScope(String scope, long scopeId) {
         return jdbcTemplate.query(
                 "SELECT " + COLUMNS + " FROM runtime_config WHERE scope = ? AND scope_id = ? ORDER BY config_key",
@@ -49,6 +56,13 @@ public class JdbcRuntimeConfigRepository implements RuntimeConfigRepository {
                 VALUES (?, ?, ?, ?, ?)
                 ON DUPLICATE KEY UPDATE config_type = VALUES(config_type), config_value = VALUES(config_value)
                 """, scope, scopeId, configType, configKey, configValue);
+    }
+
+    @Override
+    public void delete(String scope, long scopeId, String configKey) {
+        jdbcTemplate.update(
+                "DELETE FROM runtime_config WHERE scope = ? AND scope_id = ? AND config_key = ?",
+                scope, scopeId, configKey);
     }
 
     private static RuntimeConfigEntry mapRow(ResultSet rs) throws SQLException {

@@ -51,6 +51,8 @@ public interface DocumentRepository {
 
     void insertChunks(long documentId, long versionId, List<DocumentChunkDraft> chunks);
 
+    Optional<DocumentChunkRecord> findChunk(long chunkId);
+
     List<DocumentChunkRecord> listChunks(long versionId, String keyword, int offset, int limit);
 
     long countChunks(long versionId, String keyword);

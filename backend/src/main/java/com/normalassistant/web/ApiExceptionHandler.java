@@ -14,7 +14,10 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 
 import com.normalassistant.auth.AuthException;
+import com.normalassistant.conversation.ConversationNotFoundException;
+import com.normalassistant.conversation.TokenQuotaExceededException;
 import com.normalassistant.document.DocumentException;
+import com.normalassistant.generation.ChatGenerationException;
 import com.normalassistant.indexing.QdrantAdminException;
 import com.normalassistant.indexing.VectorIndexException;
 import com.normalassistant.rerank.RerankException;
@@ -37,6 +40,25 @@ public class ApiExceptionHandler {
     public ResponseEntity<ApiErrorResponse> handleDocument(DocumentException ex) {
         return ResponseEntity.status(ex.kind().httpStatus())
                 .body(new ApiErrorResponse(ex.kind().code(), ex.getMessage()));
+    }
+
+    @ExceptionHandler(ConversationNotFoundException.class)
+    public ResponseEntity<ApiErrorResponse> handleConversationNotFound(ConversationNotFoundException ex) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                .body(new ApiErrorResponse("CONVERSATION_NOT_FOUND", ex.getMessage()));
+    }
+
+    @ExceptionHandler(TokenQuotaExceededException.class)
+    public ResponseEntity<ApiErrorResponse> handleQuota(TokenQuotaExceededException ex) {
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .body(new ApiErrorResponse("TOKEN_QUOTA_EXCEEDED", ex.getMessage()));
+    }
+
+    @ExceptionHandler(ChatGenerationException.class)
+    public ResponseEntity<ApiErrorResponse> handleGenerationFailure(ChatGenerationException ex) {
+        log.warn("大模型生成失败: {}", ex.getMessage(), ex);
+        return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
+                .body(new ApiErrorResponse("UPSTREAM_ERROR", "生成回答失败，请稍后重试"));
     }
 
     @ExceptionHandler({

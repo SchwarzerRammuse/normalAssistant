@@ -50,27 +50,62 @@ public class ChunkSearchService {
         this.retrievalDefaults = Objects.requireNonNull(retrievalDefaults, "retrievalDefaults 不能为空");
     }
 
-    /** 使用默认参数执行混合召回 + rerank。 */
+    /** 使用 application.yml 默认参数执行混合召回 + rerank。 */
     public List<RerankedChunk> search(String query, DocumentAccessScope scope) {
         return searchWithTrace(query, scope).chunks();
     }
 
     public SearchOutcome searchWithTrace(String query, DocumentAccessScope scope) {
-        RetrievalRequest coarseRequest = new RetrievalRequest(
+        RetrievalRequest denseRequest = new RetrievalRequest(
                 query,
-                rerankOptions.candidateTopK(),
+                retrievalDefaults.topK(),
                 retrievalDefaults.similarityThreshold(),
                 scope);
-        return searchWithTrace(coarseRequest, rerankOptions.topN(), rerankOptions.minScore());
+        return searchWithTrace(
+                denseRequest,
+                retrievalDefaults.keywordTopK(),
+                retrievalDefaults.rrfK(),
+                rerankOptions.candidateTopK(),
+                rerankOptions.topN(),
+                rerankOptions.minScore());
     }
 
+    /** 兼容旧调用：粗召回 topK 同时作为融合候选上限，其余参数用默认值。 */
     public List<RerankedChunk> search(RetrievalRequest coarseRequest, int topN, double minScore) {
         return searchWithTrace(coarseRequest, topN, minScore).chunks();
     }
 
-    /** 混合检索主入口（带完整中间链路）。 */
     public SearchOutcome searchWithTrace(RetrievalRequest coarseRequest, int topN, double minScore) {
-        Objects.requireNonNull(coarseRequest, "coarseRequest 不能为空");
+        return searchWithTrace(
+                coarseRequest,
+                retrievalDefaults.keywordTopK(),
+                retrievalDefaults.rrfK(),
+                coarseRequest.topK(),
+                topN,
+                minScore);
+    }
+
+    /**
+     * 完整参数入口：dense 请求（topK、similarityThreshold、scope）、关键词 topK、RRF k、
+     * 融合候选上限 candidateTopK、rerank 保留条数 topN 与最低分 minScore 均由调用方传入。
+     */
+    public SearchOutcome searchWithTrace(
+            RetrievalRequest denseRequest,
+            int keywordTopK,
+            int rrfK,
+            int candidateTopK,
+            int topN,
+            double minScore) {
+        Objects.requireNonNull(denseRequest, "denseRequest 不能为空");
+        if (keywordTopK <= 0) {
+            throw new IllegalArgumentException("keywordTopK 必须大于 0");
+        }
+        if (rrfK <= 0) {
+            throw new IllegalArgumentException("rrfK 必须大于 0");
+        }
+        if (candidateTopK <= 0) {
+            throw new IllegalArgumentException("candidateTopK 必须大于 0");
+        }
         if (topN <= 0) {
             throw new IllegalArgumentException("topN 必须大于 0");
         }
@@ -79,15 +114,15 @@ public class ChunkSearchService {
         }
         long startNanos = System.nanoTime();
 
-        List<RetrievedChunk> denseCandidates = denseRetriever.search(coarseRequest);
-        KeywordOutcome keywordOutcome = keywordSearch(coarseRequest);
+        List<RetrievedChunk> denseCandidates = denseRetriever.search(denseRequest);
+        KeywordOutcome keywordOutcome = keywordSearch(denseRequest, keywordTopK);
         List<RetrievedChunk> keywordCandidates = keywordOutcome.candidates();
 
         List<FusedCandidate> candidates = fuse(
                 denseCandidates,
                 keywordCandidates,
-                retrievalDefaults.rrfK(),
-                coarseRequest.topK());
+                rrfK,
+                candidateTopK);
         List<SearchTrace.FusedCandidate> fusedTraces = toFusedTraces(candidates);
         if (candidates.isEmpty()) {
             log.info("混合召回无候选，跳过 rerank");
@@ -95,7 +130,8 @@ public class ChunkSearchService {
                     denseCandidates, keywordCandidates,
                     keywordOutcome.degraded(), keywordOutcome.error(),
                     fusedTraces, List.of(), List.of(),
-                    retrievalDefaults.keywordTopK(), retrievalDefaults.rrfK(), elapsedMs(startNanos),
+                    denseRequest.topK(), keywordTopK, rrfK, candidateTopK,
+                    elapsedMs(startNanos),
                     "混合召回无候选，跳过 rerank");
             return new SearchOutcome(List.of(), trace);
         }
@@ -103,13 +139,14 @@ public class ChunkSearchService {
         List<String> documents = candidates.stream()
                 .map(candidate -> candidate.chunk().text())
                 .toList();
-        List<RerankItem> reranked = rerankClient.rerank(coarseRequest.query(), documents, topN);
+        List<RerankItem> reranked = rerankClient.rerank(denseRequest.query(), documents, topN);
         if (reranked == null || reranked.isEmpty()) {
             SearchTrace trace = new SearchTrace(
                     denseCandidates, keywordCandidates,
                     keywordOutcome.degraded(), keywordOutcome.error(),
                     fusedTraces, List.of(), List.of(),
-                    retrievalDefaults.keywordTopK(), retrievalDefaults.rrfK(), elapsedMs(startNanos),
+                    denseRequest.topK(), keywordTopK, rrfK, candidateTopK,
+                    elapsedMs(startNanos),
                     "rerank 返回空结果");
             return new SearchOutcome(List.of(), trace);
         }
@@ -152,15 +189,15 @@ public class ChunkSearchService {
         }
 
         long elapsed = elapsedMs(startNanos);
-        log.info("混合检索 + rerank 完成：dense={}，keyword={}，融合候选={}，精排保留={}，低于阈值 {} 丢弃，"
-                        + "minScore={}，耗时 {} ms",
-                denseCandidates.size(), keywordCandidates.size(), candidates.size(),
-                results.size(), filteredOut, minScore, elapsed);
+        log.info("混合检索 + rerank 完成：denseTopK={}，dense={}，keywordTopK={}，keyword={}，"
+                        + "融合候选上限={}，融合={}，精排保留={}，低于阈值 {} 丢弃，minScore={}，耗时 {} ms",
+                denseRequest.topK(), denseCandidates.size(), keywordTopK, keywordCandidates.size(),
+                candidateTopK, candidates.size(), results.size(), filteredOut, minScore, elapsed);
         SearchTrace trace = new SearchTrace(
                 denseCandidates, keywordCandidates,
                 keywordOutcome.degraded(), keywordOutcome.error(),
                 fusedTraces, rerankTraces, List.copyOf(results),
-                retrievalDefaults.keywordTopK(), retrievalDefaults.rrfK(), elapsed, null);
+                denseRequest.topK(), keywordTopK, rrfK, candidateTopK, elapsed, null);
         return new SearchOutcome(results, trace);
     }
 
@@ -181,11 +218,11 @@ public class ChunkSearchService {
         return (System.nanoTime() - startNanos) / 1_000_000;
     }
 
-    private KeywordOutcome keywordSearch(RetrievalRequest request) {
+    private KeywordOutcome keywordSearch(RetrievalRequest request, int keywordTopK) {
         try {
             List<RetrievedChunk> candidates = keywordRetriever.search(
                     request.query(),
-                    retrievalDefaults.keywordTopK(),
+                    keywordTopK,
                     request.scope());
             return new KeywordOutcome(candidates == null ? List.of() : candidates, false, null);
         } catch (RuntimeException ex) {
