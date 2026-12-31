@@ -14,6 +14,7 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 
 import com.normalassistant.auth.AuthException;
+import com.normalassistant.document.DocumentException;
 import com.normalassistant.web.dto.ApiErrorResponse;
 
 /** Web API 统一异常处理。 */
@@ -24,6 +25,12 @@ public class ApiExceptionHandler {
 
     @ExceptionHandler(AuthException.class)
     public ResponseEntity<ApiErrorResponse> handleAuth(AuthException ex) {
+        return ResponseEntity.status(ex.kind().httpStatus())
+                .body(new ApiErrorResponse(ex.kind().code(), ex.getMessage()));
+    }
+
+    @ExceptionHandler(DocumentException.class)
+    public ResponseEntity<ApiErrorResponse> handleDocument(DocumentException ex) {
         return ResponseEntity.status(ex.kind().httpStatus())
                 .body(new ApiErrorResponse(ex.kind().code(), ex.getMessage()));
     }

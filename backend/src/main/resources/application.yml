@@ -33,3 +33,7 @@ normalassistant:
     bootstrap-admin-password: ${NORMAL_ASSISTANT_ADMIN_PASSWORD:admin123}
   storage:
     source-dir: ${NORMAL_ASSISTANT_SOURCE_DIR:../source}
+  chunking:
+    target-tokens: 350
+    max-tokens: 500
+    overlap-tokens: 60
