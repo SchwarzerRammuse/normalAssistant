@@ -1,0 +1,35 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: normal-assistant
+  config:
+    # 支持从仓库根或 backend 目录启动时读取本地 .env（.env 不提交）
+    import: optional:file:.env[.properties],optional:file:../.env[.properties]
+  datasource:
+    url: jdbc:mysql://${MYSQL_HOST:127.0.0.1}:${MYSQL_PORT:3306}/${MYSQL_DATABASE:normal_assistant}?useUnicode=true&characterEncoding=utf8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
+    username: ${MYSQL_USER:root}
+    password: ${MYSQL_PASSWORD:}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  sql:
+    init:
+      mode: never
+  servlet:
+    multipart:
+      max-file-size: 50MB
+      max-request-size: 50MB
+
+logging:
+  level:
+    com.normalassistant: INFO
+
+normalassistant:
+  auth:
+    # 自签名 token 的 HMAC 密钥，生产环境请通过环境变量 NORMAL_ASSISTANT_TOKEN_SECRET 覆盖
+    token-secret: ${NORMAL_ASSISTANT_TOKEN_SECRET:normal-assistant-dev-secret-change-me}
+    token-ttl-hours: 168
+    bootstrap-admin-username: ${NORMAL_ASSISTANT_ADMIN_USERNAME:admin}
+    bootstrap-admin-password: ${NORMAL_ASSISTANT_ADMIN_PASSWORD:admin123}
+  storage:
+    source-dir: ${NORMAL_ASSISTANT_SOURCE_DIR:../source}
