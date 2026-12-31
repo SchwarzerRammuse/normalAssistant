@@ -22,7 +22,7 @@
 - [x] 文档解析（md / txt / docx）、结构感知切片、文档版本管理接口
 - [x] 向量化入库（bge-m3 + Qdrant）、dense/关键词混合召回、RRF、rerank 与版本联动
 - [x] 问答、会话、SSE 流式回答、引用快照、短期记忆、token 用量/配额与会话级 debug
-- [ ] chat / manage 前端
+- [x] chat / manage 前端（Vue 3 + Vite）
 - [ ] 评测（hit/recall/mrr）与调优
 
 ## 文档解析与切片
@@ -96,6 +96,29 @@
   - `PUT /api/manage/configs/global`、`DELETE /api/manage/configs/global?key=`（body/values 为 `{"values":{"key":"value"}}`）
   - `PUT /api/manage/configs/conversations/{conversationId}`、`DELETE /api/manage/configs/conversations/{conversationId}?key=`
 - 读取参数时若数据库值被手工改坏，会记录 WARN 并回退默认值。
+
+## 前端（Vue 3 + Vite）
+
+- 技术栈：Vue 3（`<script setup>`）+ Vue Router 4 + Vite 6，无额外 UI 组件库；样式集中在 `src/assets/styles.css`。
+- 路由与权限：`/login`、`/register`、`/chat`（需登录）、`/manage/*`（仅 admin）；普通用户访问 `/manage` 重定向回 `/chat`，未登录访问受保护页面跳 `/login?redirect=`。
+- chat 端（`src/views/ChatView.vue`）：
+  - 会话列表：新建、选择、重命名、删除；未选会话时欢迎页可直接提问并自动创建会话；
+  - 对话区：SSE 流式增量渲染、停止生成、Markdown/换行展示、`[n]` 引用可点击；
+  - 引用抽屉：文档/版本/切片/章节/块区间/召回分/精排分/原文/底层 ID；
+  - Debug：管理员对已有会话可切换 debug 开关，助手消息可查看完整请求与检索/生成链路（普通用户不返回 debugTrace，前端也不显示入口）。
+- manage 端（`src/layouts/ManageLayout.vue` + `src/views/manage/*`）：
+  - 概览：用户/文档/会话/运行参数统计与最近动态；
+  - 用户管理：搜索、角色/状态筛选、新建、编辑、启停、删除（保护当前登录管理员）；
+  - 文档与版本：上传文档、上传新版本、设为激活版本、回滚 archived 版本并重新索引、失败重试、删除、处理中任务轮询；
+  - 切片与向量：版本切换、索引任务进度与开始/继续索引、失败切片重试、切片筛选分页与全文展开、HNSW `m/efConstruct/efSearch` 查看与保存；
+  - 运行参数：Global 覆盖保存/清除、会话级 Local 覆盖新增/移除，展示优先级；
+  - 会话与调试：筛选/搜索全部用户会话、查看消息与引用、切换 Debug、查看 debug 链路；
+  - 检索调试：输入查询查看最终切片与 5 阶段完整链路（含丢弃原因与原文展开）；
+  - 测试评测：阶段 6 占位页（指标说明与示意表格）。
+- 本地启动：
+  - 后端默认 `8080`：在 `backend/` 下 `mvn spring-boot:run`；
+  - 前端开发：在 `frontend/` 下 `npm install`、`npm run dev`（默认 `5173`，通过 Vite 代理 `/api` 到 `http://127.0.0.1:8080`，可用 `VITE_PROXY_TARGET` 覆盖后端地址）；
+  - 生产构建：`npm run build`，产物在 `frontend/dist`。
 
 ## 目录规划
 
