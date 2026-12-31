@@ -29,7 +29,7 @@
 
 验收：admin 可上传三类文档并看到版本、切片结果；重传生成新版本且不破坏旧版本。
 
-## 阶段 3：向量化与检索
+## 阶段 3：向量化与检索（已完成）
 
 - embedding 调用（bge-m3）与 Qdrant 入库、回填 `qdrant_point_id`
 - dense 召回（带 active version + 权限过滤）

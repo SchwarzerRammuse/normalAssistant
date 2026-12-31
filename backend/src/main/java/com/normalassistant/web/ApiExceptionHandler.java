@@ -15,6 +15,10 @@ import org.springframework.web.multipart.MaxUploadSizeExceededException;
 
 import com.normalassistant.auth.AuthException;
 import com.normalassistant.document.DocumentException;
+import com.normalassistant.indexing.QdrantAdminException;
+import com.normalassistant.indexing.VectorIndexException;
+import com.normalassistant.rerank.RerankException;
+import com.normalassistant.retrieval.RetrievalException;
 import com.normalassistant.web.dto.ApiErrorResponse;
 
 /** Web API 统一异常处理。 */
@@ -33,6 +37,18 @@ public class ApiExceptionHandler {
     public ResponseEntity<ApiErrorResponse> handleDocument(DocumentException ex) {
         return ResponseEntity.status(ex.kind().httpStatus())
                 .body(new ApiErrorResponse(ex.kind().code(), ex.getMessage()));
+    }
+
+    @ExceptionHandler({
+            QdrantAdminException.class,
+            VectorIndexException.class,
+            RetrievalException.class,
+            RerankException.class
+    })
+    public ResponseEntity<ApiErrorResponse> handleDependencyFailure(RuntimeException ex) {
+        log.warn("检索/向量依赖调用失败: {}", ex.getMessage(), ex);
+        return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
+                .body(new ApiErrorResponse("DEPENDENCY_ERROR", ex.getMessage()));
     }
 
     @ExceptionHandler(MaxUploadSizeExceededException.class)

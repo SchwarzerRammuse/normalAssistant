@@ -23,7 +23,7 @@ public class JdbcDocumentRepository implements DocumentRepository {
             "id, title, owner_user_id, visibility, active_version_id, status, created_by, created_at, updated_at";
     private static final String VERSION_COLUMNS =
             "id, document_id, version_no, original_filename, file_type, relative_path, file_hash, file_size, "
-            + "status, chunk_count, char_count, token_count, error_message, created_by, created_at, updated_at, indexed_at";
+            + "status, activate_after_index, chunk_count, char_count, token_count, error_message, created_by, created_at, updated_at, indexed_at";
     private static final String CHUNK_COLUMNS =
             "id, document_id, version_id, chunk_index, text, token_count, heading_path, block_start, block_end, "
             + "content_hash, qdrant_point_id, embedding_status, created_at";
@@ -77,6 +77,13 @@ public class JdbcDocumentRepository implements DocumentRepository {
         return jdbcTemplate.query(
                 "SELECT " + DOC_COLUMNS + " FROM document WHERE deleted_at IS NULL ORDER BY updated_at DESC, id DESC",
                 (rs, rowNum) -> mapDocument(rs));
+    }
+
+    @Override
+    public List<Long> findActiveVersionIds() {
+        return jdbcTemplate.query(
+                "SELECT active_version_id FROM document WHERE deleted_at IS NULL AND active_version_id IS NOT NULL ORDER BY id",
+                (rs, rowNum) -> rs.getLong(1));
     }
 
     @Override
@@ -170,6 +177,13 @@ public class JdbcDocumentRepository implements DocumentRepository {
         jdbcTemplate.update(
                 "UPDATE document_version SET status = ?, error_message = ? WHERE id = ?",
                 status, errorMessage, versionId);
+    }
+
+    @Override
+    public void setActivateAfterIndex(long versionId, boolean value) {
+        jdbcTemplate.update(
+                "UPDATE document_version SET activate_after_index = ? WHERE id = ?",
+                value, versionId);
     }
 
     @Override
@@ -291,6 +305,7 @@ public class JdbcDocumentRepository implements DocumentRepository {
                 rs.getString("file_hash"),
                 rs.getLong("file_size"),
                 rs.getString("status"),
+                rs.getBoolean("activate_after_index"),
                 rs.getInt("chunk_count"),
                 rs.getInt("char_count"),
                 rs.getInt("token_count"),

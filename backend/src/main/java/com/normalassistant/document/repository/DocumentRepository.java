@@ -14,6 +14,9 @@ public interface DocumentRepository {
 
     List<DocumentRecord> listDocuments();
 
+    /** 所有未删除文档当前 active 版本 id；检索时用于限定只召回生效版本。 */
+    List<Long> findActiveVersionIds();
+
     void updateDocumentStatus(long documentId, String status);
 
     void updateActiveVersion(long documentId, long versionId);
@@ -37,6 +40,8 @@ public interface DocumentRepository {
     List<DocumentVersionRecord> listVersions(long documentId);
 
     void updateVersionStatus(long versionId, String status, String errorMessage);
+
+    void setActivateAfterIndex(long versionId, boolean value);
 
     void markVersionReady(long versionId, int chunkCount, int charCount, int tokenCount);
 

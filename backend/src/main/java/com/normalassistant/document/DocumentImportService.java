@@ -22,6 +22,8 @@ import com.normalassistant.document.repository.DocumentRecord;
 import com.normalassistant.document.repository.DocumentRepository;
 import com.normalassistant.document.repository.DocumentVersionRecord;
 import com.normalassistant.document.storage.DocumentStorage;
+import com.normalassistant.indexing.ChunkIndexRepository;
+import com.normalassistant.indexing.QdrantAdminClient;
 
 /** 文档管理服务：上传、版本管理、切片查询、激活与删除。 */
 @Service
@@ -35,16 +37,25 @@ public class DocumentImportService {
     private final DocumentStorage documentStorage;
     private final DocumentParserRegistry parserRegistry;
     private final DocumentProcessingService processingService;
+    private final VersionActivationService activationService;
+    private final ChunkIndexRepository chunkIndexRepository;
+    private final QdrantAdminClient qdrantAdminClient;
 
     public DocumentImportService(
             DocumentRepository documentRepository,
             DocumentStorage documentStorage,
             DocumentParserRegistry parserRegistry,
-            DocumentProcessingService processingService) {
+            DocumentProcessingService processingService,
+            VersionActivationService activationService,
+            ChunkIndexRepository chunkIndexRepository,
+            QdrantAdminClient qdrantAdminClient) {
         this.documentRepository = documentRepository;
         this.documentStorage = documentStorage;
         this.parserRegistry = parserRegistry;
         this.processingService = processingService;
+        this.activationService = activationService;
+        this.chunkIndexRepository = chunkIndexRepository;
+        this.qdrantAdminClient = qdrantAdminClient;
     }
 
     public List<DocumentDetail> listDocuments() {
@@ -139,15 +150,23 @@ public class DocumentImportService {
     public DocumentDetail activateVersion(long documentId, long versionId) {
         DocumentRecord document = requireDocument(documentId);
         DocumentVersionRecord version = requireVersion(documentId, versionId);
-        if (!"ready".equals(version.status())) {
-            throw new DocumentException(
-                    DocumentException.Kind.BAD_REQUEST, "只有 ready 状态的版本可以激活");
+        if ("ready".equals(version.status())) {
+            if (document.activeVersionId() != null && document.activeVersionId() == versionId) {
+                return getDocument(documentId);
+            }
+            activationService.switchActive(document, versionId);
+            return getDocument(documentId);
         }
-        if (document.activeVersionId() != null && document.activeVersionId() != versionId) {
-            documentRepository.archiveVersion(document.activeVersionId());
+        if ("archived".equals(version.status())) {
+            // 回滚：旧 active 继续服务，后台重新解析、切片、向量化，完成后自动切换 active
+            documentRepository.setActivateAfterIndex(versionId, true);
+            chunkIndexRepository.resetAllToPending(versionId);
+            documentRepository.updateVersionStatus(versionId, "pending", null);
+            processingService.processVersionAsync(versionId);
+            return getDocument(documentId);
         }
-        documentRepository.updateActiveVersion(documentId, versionId);
-        return getDocument(documentId);
+        throw new DocumentException(
+                DocumentException.Kind.BAD_REQUEST, "只有 ready 或 archived 状态的版本可以激活");
     }
 
     public ChunkPage listChunks(long documentId, long versionId, int page, int size, String keyword) {
@@ -168,7 +187,8 @@ public class DocumentImportService {
 
     public void deleteDocument(long documentId) {
         requireDocument(documentId);
-        // 后续向量化阶段：删除前先删除该文档所有版本在 Qdrant 中的向量点
+        // 先删 Qdrant 向量点，再删源文件与 MySQL 数据；Qdrant 删除失败时保留文档，避免留下孤儿向量
+        qdrantAdminClient.deleteDocumentPoints(documentId);
         documentStorage.deleteDocumentDirectory(documentId);
         documentRepository.deleteDocument(documentId);
     }

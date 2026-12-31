@@ -62,6 +62,7 @@ evaluation_question 1──N evaluation_expected_chunk
 | `file_hash` | CHAR(64) | 原文件 SHA-256，用于同版本/版本判重 |
 | `file_size` | BIGINT UNSIGNED | 字节数 |
 | `status` | VARCHAR(16) | `pending` / `parsing` / `chunking` / `indexing` / `ready` / `archived` / `failed` |
+| `activate_after_index` | TINYINT(1) | 索引完成后是否自动切换为 active（回滚 archived 版本时置 1，完成后清零） |
 | `chunk_count` | INT UNSIGNED | 切片数 |
 | `char_count` | INT UNSIGNED | 提取文本字符数 |
 | `token_count` | INT UNSIGNED | 切片 token 总数（统计用） |

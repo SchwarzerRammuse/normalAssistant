@@ -13,6 +13,7 @@ public record DocumentVersionRecord(
         String fileHash,
         long fileSize,
         String status,
+        boolean activateAfterIndex,
         int chunkCount,
         int charCount,
         int tokenCount,

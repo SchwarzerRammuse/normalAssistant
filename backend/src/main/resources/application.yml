@@ -19,6 +19,30 @@ spring:
     multipart:
       max-file-size: 50MB
       max-request-size: 50MB
+  ai:
+    openai:
+      api-key: ${LLM_API_KEY:}
+      base-url: https://api.deepseek.com
+      chat:
+        options:
+          model: deepseek-chat
+        stream-options:
+          include-usage: true
+      embedding:
+        api-key: ${EMBEDDING_API_KEY:}
+        base-url: https://api.siliconflow.cn/v1
+        options:
+          model: BAAI/bge-m3
+    vectorstore:
+      qdrant:
+        host: ${QDRANT_HOST:127.0.0.1}
+        # Spring AI 使用 Qdrant 的 gRPC 端口，默认 6334（不是 HTTP 的 6333）
+        port: ${QDRANT_GRPC_PORT:6334}
+        collection-name: ${QDRANT_COLLECTION:normal_assistant_chunks}
+        use-tls: false
+        initialize-schema: true
+        dimensions: 1024
+        content-field-name: text
 
 logging:
   level:
@@ -37,3 +61,24 @@ normalassistant:
     target-tokens: 350
     max-tokens: 500
     overlap-tokens: 60
+  qdrant:
+    http-base-url: http://${QDRANT_HOST:127.0.0.1}:${QDRANT_HTTP_PORT:6333}
+  indexing:
+    batch-size: 32
+  retrieval:
+    top-k: 10
+    similarity-threshold: 0.0
+    # 混合检索：dense 向量召回 + MySQL 全文关键词召回，再用 RRF 融合
+    keyword-top-k: 30
+    rrf-k: 60
+  rerank:
+    # 默认复用硅基流动的 EMBEDDING_API_KEY，也可以用 RERANK_API_KEY 单独指定
+    base-url: https://api.siliconflow.cn/v1
+    api-key: ${RERANK_API_KEY:${EMBEDDING_API_KEY:}}
+    model: BAAI/bge-reranker-v2-m3
+    candidate-top-k: 30
+    top-n: 5
+    # rerank 最低分阈值：低于该分的候选切片直接丢弃，0 表示关闭筛选
+    min-score: 0.2
+    connect-timeout-ms: 5000
+    read-timeout-ms: 30000
